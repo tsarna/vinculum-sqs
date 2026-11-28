@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.7.1] - 2026-11-28
+
 ### Fixed
 
 - **A failed settle of a message is logged.** The settle points that settle
