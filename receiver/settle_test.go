@@ -318,3 +318,59 @@ func (s *ackingSubscriber) OnEvent(ctx context.Context, topic string, msg any, f
 	s.settled = settled
 	return s.mockSubscriber.OnEvent(ctx, topic, msg, fields)
 }
+
+// A delete that fails settles nothing, and the settle points that settle on the
+// framework's behalf discard the error. The receiver logs it, so a message that
+// will come back is visible somewhere.
+func TestAFailedDeleteIsLogged(t *testing.T) {
+	mock := &mockSQSReceive{
+		deleteFunc: func(_ context.Context, _ *sqs.DeleteMessageInput, _ ...func(*sqs.Options)) (*sqs.DeleteMessageOutput, error) {
+			return nil, errors.New("connection reset")
+		},
+	}
+	core, logs := observer.New(zap.WarnLevel)
+	sub := &settlerSubscriber{}
+	r, err := NewReceiver().
+		WithClient(mock).
+		WithQueueURL("https://sqs.us-east-1.amazonaws.com/1/test-queue").
+		WithSubscriber(sub).
+		WithAutoDelete(true).
+		WithLogger(zap.New(core)).
+		Build()
+	require.NoError(t, err)
+
+	r.processMessage(context.Background(), settleMessage(), time.Now())
+
+	failed := logs.FilterMessage("sqs receiver: settle failed; the message will be redelivered").All()
+	require.Len(t, failed, 1)
+	fields := failed[0].ContextMap()
+	assert.Equal(t, "msg-1", fields["message_id"])
+	assert.Equal(t, "ack", fields["verb"])
+	assert.Contains(t, fields["error"], "connection reset")
+}
+
+// A settle refused because the visibility window has passed is logged too: it
+// sent nothing, and the message is already on its way back.
+func TestAStaleSettleIsLogged(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	sub := &settlerSubscriber{}
+	r, err := NewReceiver().
+		WithClient(&mockSQSReceive{}).
+		WithQueueURL("https://sqs.us-east-1.amazonaws.com/1/test-queue").
+		WithSubscriber(sub).
+		WithAutoDelete(false).
+		WithVisibilityTimeout(30).
+		WithLogger(zap.New(core)).
+		Build()
+	require.NoError(t, err)
+
+	r.processMessage(context.Background(), settleMessage(), time.Now().Add(-31*time.Second))
+	bus.SettleOnReturn(bus.WithSettler(context.Background(), sub.settler), nil, errors.New("the action threw"))
+
+	failed := logs.FilterMessage("sqs receiver: settle failed; the message will be redelivered").All()
+	require.Len(t, failed, 1)
+	fields := failed[0].ContextMap()
+	assert.Equal(t, "nack", fields["verb"])
+	assert.Equal(t, "the action threw", fields["reason"])
+	assert.Contains(t, fields["error"], "visibility timeout expired")
+}
