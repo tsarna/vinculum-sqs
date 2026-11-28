@@ -168,10 +168,31 @@ func (r *SQSReceiver) newSettler(msg sqstypes.Message, receivedAt time.Time) (bu
 
 	// A message with no receipt handle cannot be deleted at all, so marking it
 	// framework-settled would promise something this receiver cannot keep.
+	opts := []bus.SettlerOption{bus.OnSettleFailure(ops.settleFailed)}
 	if r.autoDelete && msg.ReceiptHandle != nil {
-		return bus.NewSettler(ops, bus.AutoSettle()), ops
+		opts = append(opts, bus.AutoSettle())
 	}
-	return bus.NewSettler(ops), ops
+	return bus.NewSettler(ops, opts...), ops
+}
+
+// settleFailed logs a settle that failed, wherever it was made.
+//
+// The settle points that settle on the framework's behalf discard what a settle
+// returns, so without this a delete that failed there, or one refused because
+// the visibility window had passed, would leave the message to reappear with
+// nothing in the log to say why. SQS redelivers it, so the cost is a
+// duplicate; the log line is what lets an operator see one coming.
+func (o *messageSettleOps) settleFailed(_ context.Context, f bus.SettleFailure) {
+	fields := []zap.Field{
+		zap.String("queue", o.receiver.queueName),
+		zap.String("message_id", o.messageID),
+		zap.String("verb", f.Verb),
+	}
+	if f.Reason != "" {
+		fields = append(fields, zap.String("reason", f.Reason))
+	}
+	o.receiver.logger.Warn("sqs receiver: settle failed; the message will be redelivered",
+		append(fields, zap.Error(f.Err))...)
 }
 
 // visibilityTimeout returns the window a received message actually gets, in

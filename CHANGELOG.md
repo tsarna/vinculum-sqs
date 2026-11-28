@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A failed settle of a message is logged.** The settle points that settle
+  on the framework's behalf discard what a settle returns, so a delete that
+  failed there, or one refused because the visibility window had passed, left
+  the message to reappear with nothing in the log. Every failed settle is now
+  logged at Warn with the queue, message ID, verb and error, through
+  vinculum-bus's `OnSettleFailure`. Requires vinculum-bus v0.21.0.
+
 ## [0.7.0] - 2026-09-06
 
 ### Added
