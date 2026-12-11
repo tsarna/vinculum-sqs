@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.49.1
-	github.com/aws/aws-sdk-go-v2/service/sqs v1.53.4
+	github.com/aws/aws-sdk-go-v2/service/sqs v1.54.1
 	github.com/stretchr/testify v1.12.1
 	github.com/tsarna/vinculum-bus v0.22.0
 	github.com/tsarna/vinculum-wire v0.5.0
